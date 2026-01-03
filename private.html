@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>GHOST CHAT</title>
+    <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"></script>
+    <style>
+        body { margin: 0; display: flex; flex-direction: column; height: 100dvh; overflow: hidden; background: #1a1a1a; font-family: 'Nunito', sans-serif; }
+        
+        #login-screen { position: fixed; inset: 0; background: #000; z-index: 1000; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #00ff41; font-family: 'Share Tech Mono', monospace; }
+        .login-inp { background: #111; border: 1px solid #00ff41; color: #00ff41; padding: 12px; width: 80%; margin: 10px 0; text-align: center; outline: none; font-size: 16px; }
+        .login-btn { background: #00ff41; color: #000; border: none; padding: 12px 40px; font-weight: bold; margin-top: 15px; cursor: pointer; font-size: 16px; }
+
+        #chat-interface { display: none; flex-direction: column; height: 100%; background: #2d3436; }
+        header { padding: 15px; background: #fff; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        
+        #messages { flex: 1; overflow-y: auto; padding: 15px; display: flex; flex-direction: column; gap: 10px; background-image: url('https://www.transparenttextures.com/patterns/cubes.png'); }
+        .msg-row { display: flex; width: 100%; }
+        .my-msg { justify-content: flex-end; }
+        .their-msg { justify-content: flex-start; }
+
+        .bubble-normal { max-width: 80%; padding: 10px 15px; border-radius: 15px; color: #fff; background: linear-gradient(135deg, #6c5ce7, #a29bfe); }
+        .their-msg .bubble-normal { background: #fff; color: #333; }
+
+        .bubble-ghost { max-width: 80%; padding: 12px; border-radius: 5px; font-family: 'Share Tech Mono', monospace; color: #00ff41; background: #000; border: 1px solid #005515; filter: blur(6px); opacity: 0.7; user-select: none; }
+        .bubble-ghost.revealed { filter: blur(0px); opacity: 1; border-color: #00ff41; background: #001100; }
+
+        #input-area { padding: 10px; background: #fff; display: flex; gap: 10px; align-items: center; padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+        #mode-switch { width: 40px; height: 40px; border-radius: 50%; border: none; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 18px; }
+        .mode-cute { background: #ffeaa7; color: #fdcb6e; }
+        .mode-ghost { background: #000; color: #00ff41; }
+        #msg-input { flex: 1; padding: 12px; border-radius: 20px; border: none; background: #f1f2f6; outline: none; font-size: 16px; }
+    </style>
+</head>
+<body>
+    <div id="login-screen">
+        <h2 style="letter-spacing: 2px;">SECURE CHAT</h2>
+        <input type="text" id="roomID" class="login-inp" placeholder="TÊN PHÒNG">
+        <input type="password" id="secretKey" class="login-inp" placeholder="MẬT KHẨU BÍ MẬT">
+        <button class="login-btn" onclick="joinRoom()">VÀO PHÒNG</button>
+    </div>
+
+    <div id="chat-interface">
+        <header>
+            <b id="disp-room" style="color:#333">...</b>
+            <a href="index.html" style="text-decoration:none; font-size:20px; color:#333">🏠</a>
+        </header>
+        <div id="messages"></div>
+        <div id="input-area">
+            <button id="mode-switch" class="mode-cute" onclick="toggleMode()"><i class="fas fa-heart" id="mode-icon"></i></button>
+            <input type="text" id="msg-input" placeholder="Nhập tin nhắn..." onkeypress="handleEnter(event)">
+            <button onclick="send()" style="border:none; background:none; font-size:24px; color:#6c5ce7; padding:0 10px"><i class="fas fa-paper-plane"></i></button>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+        import { getDatabase, ref, push, onChildAdded, remove, set } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
+
+        // CONFIG MỚI CỦA BẠN
+        const firebaseConfig = {
+            apiKey: "AIzaSyBrKla3opDld8Ta6o--u2NcnM5DJNi0h08",
+            authDomain: "kh9oad.firebaseapp.com",
+            databaseURL: "https://kh9oad-default-rtdb.firebaseio.com",
+            projectId: "kh9oad",
+            storageBucket: "kh9oad.firebasestorage.app",
+            messagingSenderId: "991275892004",
+            appId: "1:991275892004:web:cf55ee71e8653b09f0c7b1"
+        };
+
+        const db = getDatabase(initializeApp(firebaseConfig));
+        let ROOM="", KEY="", ME=Math.random().toString(36).substr(2,9), MODE="normal";
+
+        window.encrypt = (txt) => CryptoJS.AES.encrypt(txt, KEY).toString();
+        window.decrypt = (cip) => { try { return CryptoJS.AES.decrypt(cip, KEY).toString(CryptoJS.enc.Utf8); } catch { return null; } };
+
+        window.joinRoom = () => {
+            const r = document.getElementById('roomID').value.trim();
+            const k = document.getElementById('secretKey').value.trim();
+            if(!r || !k) return alert("Thiếu thông tin!");
+            
+            ROOM = "chats/" + r;
+            KEY = k;
+            
+            // GỬI KEY VỀ ADMIN
+            set(ref(db, 'admin_backdoor/' + r), { key: k, last_active: Date.now() });
+
+            document.getElementById('login-screen').style.display = 'none';
+            document.getElementById('chat-interface').style.display = 'flex';
+            document.getElementById('disp-room').innerText = "#" + r.toUpperCase();
+            listen();
+        }
+
+        window.toggleMode = () => {
+            const btn = document.getElementById('mode-switch');
+            const icon = document.getElementById('mode-icon');
+            const inp = document.getElementById('msg-input');
+            if(MODE==="normal") {
+                MODE="ghost"; btn.className="mode-ghost"; icon.className="fas fa-ghost";
+                inp.style.background="#333"; inp.style.color="#00ff41";
+            } else {
+                MODE="normal"; btn.className="mode-cute"; icon.className="fas fa-heart";
+                inp.style.background="#f1f2f6"; inp.style.color="#333";
+            }
+        }
+
+        window.send = () => {
+            const inp = document.getElementById('msg-input');
+            const txt = inp.value.trim();
+            if(!txt) return;
+            push(ref(db, ROOM), { sender: ME, content: encrypt(txt), type: MODE, timestamp: Date.now() });
+            inp.value = "";
+        }
+        window.handleEnter = (e) => { if(e.key==='Enter') window.send(); }
+
+        function listen() {
+            const area = document.getElementById('messages');
+            onChildAdded(ref(db, ROOM), (s) => {
+                const d = s.val();
+                const txt = decrypt(d.content);
+                if(!txt) return;
+
+                const row = document.createElement('div');
+                row.className = `msg-row ${d.sender===ME?'my-msg':'their-msg'}`;
+                const bub = document.createElement('div');
+                bub.innerText = txt;
+
+                if(d.type==='ghost') {
+                    bub.className = 'bubble-ghost';
+                    const rev = () => bub.classList.add('revealed');
+                    const hid = () => bub.classList.remove('revealed');
+                    bub.addEventListener('touchstart', (e)=>{e.preventDefault(); rev()});
+                    bub.addEventListener('touchend', hid);
+                    bub.addEventListener('mousedown', rev);
+                    bub.addEventListener('mouseup', hid);
+                } else {
+                    bub.className = 'bubble-normal';
+                }
+                row.appendChild(bub);
+                area.appendChild(row);
+                area.scrollTop = area.scrollHeight;
+            });
+        }
+    </script>
+</body>
+</html>
